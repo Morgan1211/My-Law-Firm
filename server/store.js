@@ -3,7 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.resolve(__dirname, '../data');
+// DATA_DIR can point to a mounted persistent disk in production; defaults to ./data.
+const dataDir = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : path.resolve(__dirname, '../data');
 const storePath = path.join(dataDir, 'store.json');
 
 const emptyStore = () => ({ appointments: [], inquiries: [] });

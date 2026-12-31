@@ -4,6 +4,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Official web platform for My Law Firm — legal services, attorney profiles, and online consultation booking.",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

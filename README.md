@@ -40,6 +40,17 @@ npm run serve     # builds dist/ and starts Express on :3000
 
 Set `PORT` to change the server port (default `3000`). The server binds to `0.0.0.0`.
 
+## Deploying to Render
+
+The repo includes `render.yaml` for one-click Blueprint deployment, or configure a **Web Service** manually:
+
+- **Runtime:** Node · **Branch:** `main` · **Plan:** Free
+- **Build Command:** `npm install && npm run build`
+- **Start Command:** `npm start`
+- **Health Check Path:** `/api/health`
+
+`PORT` is read automatically from the environment; no other environment variables are required. On the free tier the filesystem is ephemeral, so bookings stored in `data/store.json` reset on restart or redeploy. For durable storage, mount a persistent disk and set `DATA_DIR` to its path (or migrate `server/store.js` to a hosted database).
+
 ## API
 
 | Method | Endpoint | Description |

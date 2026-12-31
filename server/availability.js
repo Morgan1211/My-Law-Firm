@@ -45,8 +45,13 @@ export function bookedKeys(appointments, excludeReference = null) {
   );
 }
 
-export function getSlots({ date, lawyerId, areaId, appointments, excludeReference = null }) {
+export function blockedKeys(blocks = []) {
+  return new Set(blocks.map((b) => `${b.lawyerId}|${b.date}|${b.time}`));
+}
+
+export function getSlots({ date, lawyerId, areaId, appointments, blocks = [], excludeReference = null }) {
   const booked = bookedKeys(appointments, excludeReference);
+  const blocked = blockedKeys(blocks);
   const lawyers = getEligibleLawyers(lawyerId || 'any', areaId || null);
   const working = isWorkingDate(date) && date >= todayISO();
 
@@ -56,7 +61,7 @@ export function getSlots({ date, lawyerId, areaId, appointments, excludeReferenc
     }
     for (const lawyer of lawyers) {
       const key = `${lawyer.id}|${date}|${time}`;
-      if (!booked.has(key) && !isFirmCommitment(lawyer.id, date, time)) {
+      if (!booked.has(key) && !blocked.has(key) && !isFirmCommitment(lawyer.id, date, time)) {
         return { time, available: true, lawyerId: lawyer.id, lawyerName: lawyer.name };
       }
     }
@@ -64,7 +69,7 @@ export function getSlots({ date, lawyerId, areaId, appointments, excludeReferenc
   });
 }
 
-export function getMonthAvailability({ month, lawyerId, areaId, appointments }) {
+export function getMonthAvailability({ month, lawyerId, areaId, appointments, blocks = [] }) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return null;
   const [year, mon] = month.split('-').map(Number);
   const daysInMonth = new Date(Date.UTC(year, mon, 0)).getUTCDate();
@@ -74,7 +79,7 @@ export function getMonthAvailability({ month, lawyerId, areaId, appointments }) 
   for (let d = 1; d <= daysInMonth; d++) {
     const date = `${month}-${String(d).padStart(2, '0')}`;
     if (!isWorkingDate(date) || date < today) continue;
-    const slots = getSlots({ date, lawyerId, areaId, appointments });
+    const slots = getSlots({ date, lawyerId, areaId, appointments, blocks });
     days[date] = {
       total: BASE_SLOTS.length,
       available: slots.filter((s) => s.available).length,

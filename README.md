@@ -12,6 +12,13 @@ Official web platform for **My Law Firm** — a modern, responsive legal service
   4. Enter client details and receive instant confirmation with a reference code
 - **Real-time scheduling**: weekday 30-minute slots from 09:00–16:00 with a lunch break, firm commitments, and server-side double-booking prevention.
 - **Manage booking**: look up by reference + email, download an `.ics` calendar invite, reschedule, or cancel.
+- **Admin dashboard** (`#admin` or footer "Admin Portal"):
+  - Password-protected staff console with HMAC-signed 12-hour sessions and login throttling.
+  - Overview KPIs, upcoming consultations, lawyer workload, and recent enquiries.
+  - Searchable/filterable appointment table, monthly firm calendar, and daily agenda.
+  - Per-appointment management: reschedule/reassign, cancel/restore, internal staff notes, and `.ics` download.
+  - Availability control: block/unblock specific lawyer date+time slots, instantly reflected in client booking.
+  - Enquiries inbox with read/unread status, mailto replies, and deletion; CSV appointment export.
 - **Contact enquiries**: validated and persisted with an enquiry reference.
 - **Persistence**: bookings and enquiries are stored in `data/store.json` (gitignored) with atomic writes.
 
@@ -49,7 +56,9 @@ The repo includes `render.yaml` for one-click Blueprint deployment, or configure
 - **Start Command:** `npm start`
 - **Health Check Path:** `/api/health`
 
-`PORT` is read automatically from the environment; no other environment variables are required. On the free tier the filesystem is ephemeral, so bookings stored in `data/store.json` reset on restart or redeploy. For durable storage, mount a persistent disk and set `DATA_DIR` to its path (or migrate `server/store.js` to a hosted database).
+`PORT` is read automatically from the environment. Set `ADMIN_PASSWORD` (and ideally a long random `ADMIN_SECRET`) to protect the admin dashboard at `/#admin`. When `ADMIN_PASSWORD` is unset, the app runs in demo mode with password `admin@my-law-firm` shown on the admin login screen — **always set `ADMIN_PASSWORD` before going live**.
+
+On the free tier the filesystem is ephemeral, so bookings stored in `data/store.json` reset on restart or redeploy. For durable storage, mount a persistent disk and set `DATA_DIR` to its path (or migrate `server/store.js` to a hosted database).
 
 ## API
 
@@ -65,6 +74,8 @@ The repo includes `render.yaml` for one-click Blueprint deployment, or configure
 | GET | `/api/appointments/:reference?email=` | Retrieve a booking (email verified) |
 | PATCH | `/api/appointments/:reference` | Reschedule or cancel (`action`, `email`, `date`, `time`, `mode`) |
 | POST | `/api/contact` | Submit a contact enquiry |
+
+All `/api/admin/*` endpoints (except `/api/admin/config` and `/api/admin/login`) require an `Authorization: Bearer <token>` header issued by `POST /api/admin/login`.
 
 ## License
 

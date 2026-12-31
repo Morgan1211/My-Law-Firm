@@ -54,6 +54,7 @@ export function Footer({
                 </button>
               </li>
               <li><a href="#contact" className="transition hover:text-gold-300">Contact Us</a></li>
+              <li><a href="#admin" className="transition hover:text-gold-300">Admin Portal</a></li>
             </ul>
           </div>
 

@@ -13,11 +13,27 @@ import { Contact } from './components/Contact';
 import { Footer } from './components/Footer';
 import { BookingWizard, type BookingInitial } from './components/BookingWizard';
 import { AppointmentManager, saveRecentBooking } from './components/AppointmentManager';
+import { AdminDashboard } from './components/admin/AdminDashboard';
+import { getAdminToken, setAdminToken } from './lib/adminApi';
 
 export default function App() {
   const [booking, setBooking] = useState<{ initial: BookingInitial; key: number } | null>(null);
   const [manager, setManager] = useState<{ initial: Appointment | null } | null>(null);
   const [toast, setToast] = useState('');
+  const [isAdminRoute, setIsAdminRoute] = useState(() => window.location.hash === '#admin');
+  const [adminToken, setAdminTokenState] = useState<string | null>(() => getAdminToken());
+
+  useEffect(() => {
+    const onHashChange = () => setIsAdminRoute(window.location.hash === '#admin');
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const handleAdminToken = useCallback((token: string | null) => {
+    setAdminToken(token);
+    setAdminTokenState(token);
+    if (!token) window.location.hash = 'top';
+  }, []);
 
   const openBook = useCallback((areaId?: string, lawyerId?: string, date?: string, step?: number) => {
     let resolvedArea = areaId;
@@ -45,6 +61,10 @@ export default function App() {
     saveRecentBooking(appointment);
     setToast(`Consultation confirmed · ${appointment.reference}`);
   };
+
+  if (isAdminRoute) {
+    return <AdminDashboard token={adminToken} onTokenChange={handleAdminToken} />;
+  }
 
   return (
     <div className="min-h-screen bg-ivory-50">

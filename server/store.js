@@ -9,7 +9,7 @@ const dataDir = process.env.DATA_DIR
   : path.resolve(__dirname, '../data');
 const storePath = path.join(dataDir, 'store.json');
 
-const emptyStore = () => ({ appointments: [], inquiries: [] });
+const emptyStore = () => ({ appointments: [], inquiries: [], blocks: [] });
 
 let cache = null;
 
@@ -21,6 +21,7 @@ export function readStore() {
     cache = {
       appointments: Array.isArray(parsed.appointments) ? parsed.appointments : [],
       inquiries: Array.isArray(parsed.inquiries) ? parsed.inquiries : [],
+      blocks: Array.isArray(parsed.blocks) ? parsed.blocks : [],
     };
   } catch {
     cache = emptyStore();

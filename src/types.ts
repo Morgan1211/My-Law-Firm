@@ -48,8 +48,47 @@ export interface Appointment {
   summary: string;
   language: string;
   status: AppointmentStatus;
+  notes?: string;
   createdAt: string;
   updatedAt?: string;
+}
+
+export interface Inquiry {
+  reference: string;
+  name: string;
+  email: string;
+  phone: string;
+  subject: string;
+  message: string;
+  read?: boolean;
+  createdAt: string;
+}
+
+export interface BlockedSlot {
+  id: string;
+  lawyerId: string;
+  date: string;
+  time: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface AdminStats {
+  totalAppointments: number;
+  upcoming: number;
+  today: number;
+  past: number;
+  cancelled: number;
+  enquiries: number;
+  unreadEnquiries: number;
+  blockedSlots: number;
+}
+
+export interface AdminOverview {
+  stats: AdminStats;
+  upcoming: Appointment[];
+  recentInquiries: Inquiry[];
+  lawyerLoad: (Lawyer & { upcomingCount: number; nextAppointment: Appointment | null })[];
 }
 
 export interface CreateAppointmentInput {

@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { FIRM, LAWYERS, PRACTICE_AREAS, getAreaById, getLawyerById } from '../shared/firm.js';
 import { readStore, writeStore } from './store.js';
+import { DEMO_PASSWORD, createToken, getAdminPassword, isDemoAuth, requireAdmin } from './auth.js';
 import {
   TIME_RE,
   getMonthAvailability,
@@ -97,6 +98,7 @@ function resolveBooking(body, excludeReference = null) {
     lawyerId: requestedLawyer,
     areaId,
     appointments: store.appointments,
+    blocks: store.blocks,
     excludeReference,
   });
   const slot = slots.find((s) => s.time === time);
@@ -137,7 +139,7 @@ app.get('/api/lawyers', (_req, res) => res.json(LAWYERS));
 // ---------- Availability ----------
 app.get('/api/availability', (req, res) => {
   const { date, month, lawyerId, areaId } = req.query;
-  const appointments = readStore().appointments;
+  const { appointments, blocks } = readStore();
 
   if (month) {
     const result = getMonthAvailability({
@@ -145,6 +147,7 @@ app.get('/api/availability', (req, res) => {
       lawyerId: lawyerId ? String(lawyerId) : 'any',
       areaId: areaId ? String(areaId) : null,
       appointments,
+      blocks,
     });
     if (!result) return res.status(400).json({ error: 'Invalid month format (expected YYYY-MM).' });
     return res.json(result);
@@ -159,6 +162,7 @@ app.get('/api/availability', (req, res) => {
     lawyerId: lawyerId ? String(lawyerId) : 'any',
     areaId: areaId ? String(areaId) : null,
     appointments,
+    blocks,
   });
   return res.json({ date: String(date), slots });
 });
@@ -264,11 +268,230 @@ app.post('/api/contact', (req, res) => {
   const inquiry = {
     reference: `ENQ-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
     ...result.data,
+    read: false,
     createdAt: new Date().toISOString(),
   };
   store.inquiries.push(inquiry);
   writeStore(store);
   return res.status(201).json({ ok: true, reference: inquiry.reference });
+});
+
+// ---------- Admin API ----------
+app.set('trust proxy', 1);
+const loginAttempts = new Map();
+
+function csvCell(value) {
+  const str = String(value ?? '');
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+app.get('/api/admin/config', (_req, res) => {
+  res.json({ demoMode: isDemoAuth(), demoPassword: isDemoAuth() ? DEMO_PASSWORD : null });
+});
+
+app.post('/api/admin/login', (req, res) => {
+  const ip = req.ip || 'unknown';
+  const now = Date.now();
+  const attempt = loginAttempts.get(ip) || { count: 0, resetAt: now + 10 * 60 * 1000 };
+  if (attempt.resetAt < now) {
+    attempt.count = 0;
+    attempt.resetAt = now + 10 * 60 * 1000;
+  }
+  attempt.count += 1;
+  loginAttempts.set(ip, attempt);
+
+  if (attempt.count > 15) {
+    return res.status(429).json({ error: 'Too many sign-in attempts. Please try again in a few minutes.' });
+  }
+
+  const password = String(req.body?.password || '');
+  const expected = getAdminPassword();
+  const a = Buffer.from(password);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: 'Incorrect password. Please try again.' });
+  }
+
+  loginAttempts.delete(ip);
+  return res.json({ token: createToken(), demoMode: isDemoAuth() });
+});
+
+app.get('/api/admin/session', requireAdmin, (_req, res) => {
+  res.json({ ok: true, demoMode: isDemoAuth() });
+});
+
+app.get('/api/admin/overview', requireAdmin, (_req, res) => {
+  const store = readStore();
+  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date().toISOString().slice(0, 16);
+  const confirmed = store.appointments.filter((a) => a.status === 'confirmed');
+  const upcoming = confirmed
+    .filter((a) => `${a.date}T${a.time}` >= now)
+    .sort((a, b) => `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`));
+  const past = confirmed.filter((a) => `${a.date}T${a.time}` < now);
+  const cancelled = store.appointments.filter((a) => a.status === 'cancelled');
+
+  const stats = {
+    totalAppointments: store.appointments.length,
+    upcoming: upcoming.length,
+    today: confirmed.filter((a) => a.date === today).length,
+    past: past.length,
+    cancelled: cancelled.length,
+    enquiries: store.inquiries.length,
+    unreadEnquiries: store.inquiries.filter((i) => !i.read).length,
+    blockedSlots: store.blocks.length,
+  };
+
+  res.json({
+    stats,
+    upcoming: upcoming.slice(0, 8),
+    recentInquiries: [...store.inquiries].reverse().slice(0, 5),
+    lawyerLoad: LAWYERS.map((lawyer) => {
+      const lawyerAppointments = upcoming.filter((a) => a.lawyerId === lawyer.id);
+      return {
+        ...lawyer,
+        upcomingCount: lawyerAppointments.length,
+        nextAppointment: lawyerAppointments[0] || null,
+      };
+    }),
+  });
+});
+
+app.get('/api/admin/appointments', requireAdmin, (_req, res) => {
+  const appointments = [...readStore().appointments].sort((a, b) =>
+    `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`)
+  );
+  res.json({ appointments });
+});
+
+app.patch('/api/admin/appointments/:reference', requireAdmin, (req, res) => {
+  const reference = String(req.params.reference).trim().toUpperCase();
+  const body = req.body || {};
+  const store = readStore();
+  const index = store.appointments.findIndex((a) => a.reference.toUpperCase() === reference);
+  if (index === -1) return res.status(404).json({ error: 'Appointment not found.' });
+  const existing = store.appointments[index];
+
+  const scheduleChange =
+    body.date !== undefined ||
+    body.time !== undefined ||
+    body.lawyerId !== undefined ||
+    body.mode !== undefined;
+
+  let updated = { ...existing };
+  if (scheduleChange) {
+    const result = resolveBooking(
+      {
+        ...existing,
+        lawyerId: body.lawyerId || existing.lawyerId,
+        date: body.date || existing.date,
+        time: body.time || existing.time,
+        mode: body.mode || existing.mode,
+      },
+      existing.reference
+    );
+    if (result.error) return res.status(400).json({ error: result.error });
+    updated = { ...updated, ...result.data };
+  }
+
+  if (body.status === 'confirmed' || body.status === 'cancelled') {
+    updated.status = body.status;
+  }
+  if (body.notes !== undefined) {
+    if (String(body.notes).length > 2000) return res.status(400).json({ error: 'Notes must be under 2,000 characters.' });
+    updated.notes = String(body.notes).trim();
+  }
+  updated.updatedAt = new Date().toISOString();
+  store.appointments[index] = updated;
+  writeStore(store);
+  return res.json({ appointment: updated });
+});
+
+app.get('/api/admin/inquiries', requireAdmin, (_req, res) => {
+  const inquiries = [...readStore().inquiries].reverse();
+  res.json({ inquiries });
+});
+
+app.patch('/api/admin/inquiries/:reference', requireAdmin, (req, res) => {
+  const reference = String(req.params.reference).trim().toUpperCase();
+  const store = readStore();
+  const inquiry = store.inquiries.find((i) => i.reference.toUpperCase() === reference);
+  if (!inquiry) return res.status(404).json({ error: 'Enquiry not found.' });
+  if (typeof req.body?.read === 'boolean') inquiry.read = req.body.read;
+  writeStore(store);
+  return res.json({ inquiry });
+});
+
+app.delete('/api/admin/inquiries/:reference', requireAdmin, (req, res) => {
+  const reference = String(req.params.reference).trim().toUpperCase();
+  const store = readStore();
+  const before = store.inquiries.length;
+  store.inquiries = store.inquiries.filter((i) => i.reference.toUpperCase() !== reference);
+  if (store.inquiries.length === before) return res.status(404).json({ error: 'Enquiry not found.' });
+  writeStore(store);
+  return res.json({ ok: true });
+});
+
+app.get('/api/admin/blocks', requireAdmin, (_req, res) => {
+  const blocks = [...readStore().blocks].sort((a, b) =>
+    `${a.date}${a.time}`.localeCompare(`${b.date}${b.time}`)
+  );
+  res.json({ blocks });
+});
+
+app.post('/api/admin/blocks', requireAdmin, (req, res) => {
+  const lawyerId = String(req.body?.lawyerId || '').trim();
+  const date = String(req.body?.date || '').trim();
+  const time = String(req.body?.time || '').trim();
+  const reason = String(req.body?.reason || 'Unavailable').trim().slice(0, 160);
+
+  if (!getLawyerById(lawyerId)) return res.status(400).json({ error: 'Choose a valid lawyer.' });
+  if (!isWorkingDate(date) || date < new Date().toISOString().slice(0, 10)) {
+    return res.status(400).json({ error: 'Choose a future weekday date.' });
+  }
+  if (!TIME_RE.test(time)) return res.status(400).json({ error: 'Choose a valid time.' });
+
+  const store = readStore();
+  if (store.blocks.some((b) => b.lawyerId === lawyerId && b.date === date && b.time === time)) {
+    return res.status(409).json({ error: 'That slot is already blocked.' });
+  }
+  const block = {
+    id: crypto.randomBytes(5).toString('hex'),
+    lawyerId,
+    date,
+    time,
+    reason,
+    createdAt: new Date().toISOString(),
+  };
+  store.blocks.push(block);
+  writeStore(store);
+  return res.status(201).json({ block });
+});
+
+app.delete('/api/admin/blocks/:id', requireAdmin, (req, res) => {
+  const id = String(req.params.id);
+  const store = readStore();
+  const before = store.blocks.length;
+  store.blocks = store.blocks.filter((b) => b.id !== id);
+  if (store.blocks.length === before) return res.status(404).json({ error: 'Blocked slot not found.' });
+  writeStore(store);
+  return res.json({ ok: true });
+});
+
+app.get('/api/admin/export', requireAdmin, (_req, res) => {
+  const appointments = readStore().appointments;
+  const header = [
+    'Reference', 'Status', 'Date', 'Time', 'Format', 'Area', 'Lawyer',
+    'Client Name', 'Email', 'Phone', 'Language', 'Matter Summary', 'Admin Notes', 'Created At',
+  ];
+  const rows = appointments.map((a) => [
+    a.reference, a.status, a.date, a.time, a.mode, a.areaTitle, a.lawyerName,
+    a.name, a.email, a.phone, a.language, a.summary, a.notes || '', a.createdAt,
+  ].map(csvCell).join(','));
+  const csv = [header.map(csvCell).join(','), ...rows].join('\r\n');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="my-law-firm-appointments-${new Date().toISOString().slice(0, 10)}.csv"`);
+  return res.send(csv);
 });
 
 // ---------- Static frontend ----------
